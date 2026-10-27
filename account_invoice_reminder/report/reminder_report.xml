@@ -82,7 +82,7 @@
                         <p>
                             Betala <strong t-field="o.amount_total"/><t t-if="o.date_due"> senast <strong t-field="o.date_due"/></t>
                             till <t t-if="o._bank_account()">bankgiro/konto <strong t-esc="o._bank_account()"/></t>
-                            och ange fakturanummer som meddelande. Har du redan betalat kan du bortse från
+                            och <t t-esc="o._payment_reference_text()"/>. Har du redan betalat kan du bortse från
                             det här brevet. Anser du att kravet är felaktigt, kontakta oss inom samma tid.
                         </p>
                         <p>

@@ -1,6 +1,6 @@
 {
     "name": "Betalningspåminnelser (nivåer, avgift, historik)",
-    "version": "19.0.1.6.0",
+    "version": "19.0.1.6.1",
     "category": "Accounting",
     "summary": "Påminnelsenivåer per bolag med dagar efter förfall, lagstadgad påminnelseavgift som rad på påminnelsen, PDF och e-post, historik per kund",
     "description": """

@@ -57,7 +57,7 @@
     <p>
         Betala <strong t-out="format_amount(object.amount_total, object.currency_id)"/><t t-if="object.date_due"> senast
         <strong t-out="format_date(object.date_due)"/></t> till <t t-if="object._bank_account()">bankgiro/konto <strong t-out="object._bank_account()"/></t>
-        och ange fakturanummer som meddelande. Påminnelsen och fakturorna finns bifogade.
+        och <t t-out="object._payment_reference_text()"/>. Påminnelsen och fakturorna finns bifogade.
         Har du redan betalat kan du bortse från det här mailet; anser du att kravet är felaktigt, svara inom samma tid.
     </p>
     <p>Vänliga hälsningar<br/><t t-out="object.company_id.name"/></p>

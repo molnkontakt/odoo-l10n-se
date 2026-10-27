@@ -83,6 +83,19 @@ class AccountReminder(models.Model):
             moves |= self.fee_move_id
         return moves
 
+    def _payment_reference_text(self):
+        """Vad kunden ska ange vid betalning: OCR-numret (fakturans betalningsreferens) när alla fakturor har
+        ett, annars fakturanumret. Banken och bankgiroavstämningen matchar på OCR-numret."""
+        self.ensure_one()
+        moves = self.move_ids.sorted("invoice_date_due")
+        refs = [(m.name, (m.payment_reference or "").strip()) for m in moves]
+        if not refs or not all(ref for _name, ref in refs):
+            return _("ange fakturanummer som meddelande")
+        if len(refs) == 1:
+            return _("ange OCR-nummer %s", refs[0][1])
+        return _("betala varje faktura för sig med dess OCR-nummer: %s",
+                 ", ".join(f"{ref} ({name})" for name, ref in refs))
+
     def _bank_account(self):
         self.ensure_one()
         bank = self.move_ids[:1].partner_bank_id or self.company_id.partner_id.bank_ids[:1]
