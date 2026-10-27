@@ -101,3 +101,38 @@ class TestFindInvoice(TransactionCase):
     def test_open_invoice_is_not_settled(self):
         self.assertFalse(self.wizard._find_settled_invoice(self.env.company, self.open_inv.payment_reference))
         self.assertFalse(self.wizard._find_settled_invoice(self.env.company, "okänd referens 999"))
+
+
+@tagged("post_install", "-at_install")
+class TestFindInvoiceByAddress(TransactionCase):
+    """Customers named as addresses: the payer writes initials, drops the zero padding or shortens
+    the street name instead of the OCR number."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.wizard = cls.env["account.bankgirot.import.wizard"]
+        cls.south_7 = TestFindInvoice._invoice.__func__(cls, "Exempel Södra väg 07")
+        cls.south_11 = TestFindInvoice._invoice.__func__(cls, "Exempel Södra väg 11")
+        cls.street_4 = TestFindInvoice._invoice.__func__(cls, "Provgatan 04")
+        cls.lane_5 = TestFindInvoice._invoice.__func__(cls, "Prov väg 05")
+
+    def _find(self, ref):
+        company = self.env.company
+        return self.wizard._find_invoice(company, ref, 1000.0, self.wizard._build_invoice_index(company))
+
+    def test_initials(self):
+        self.assertEqual(self._find("ESV11"), self.south_11)
+        self.assertEqual(self._find("esv07 betalning"), self.south_7)
+        self.assertEqual(self._find("PV 5"), self.lane_5)
+
+    def test_full_or_shortened_without_padding(self):
+        self.assertEqual(self._find("Årsavgift 2031 Exempel Södra väg 7"), self.south_7)
+        self.assertEqual(self._find("PROV V 5"), self.lane_5)
+
+    def test_single_word_street_needs_its_name(self):
+        self.assertEqual(self._find("PROVGATAN4"), self.street_4)
+        self.assertFalse(self._find("P4"))
+
+    def test_wrong_number_never_matches(self):
+        self.assertFalse(self._find("ESV12"))

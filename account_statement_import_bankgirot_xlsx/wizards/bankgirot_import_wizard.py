@@ -310,6 +310,35 @@ class BankgirotImportWizard(models.TransientModel):
             return None
         return found[0]
 
+    @staticmethod
+    def _letter_number_pairs(text):
+        """("bokstäver", "nummer") ur texten: bokstavsord, ev. med mellanslag/punkt emellan, direkt följda
+        av ett tal på högst tre siffror utan inledande nollor. Längre tal (år, OCR) räknas inte."""
+        found = re.findall(r"([a-zåäöéü]+(?:[ .]+[a-zåäöéü]+)*)[ .]*0*(\d{1,3})(?!\d)", (text or "").lower())
+        return [(re.sub(r"[ .]", "", letters), number) for letters, number in found]
+
+    @staticmethod
+    def _address_key(name):
+        """(initialer, hela bokstavsdelen, nummer) för ett namn som "Exempel Södra väg 07", annars None.
+        Initialerna är None för enordsnamn ("Exempelgatan 4")."""
+        m = re.fullmatch(r"\s*([^\d]+?)\s+0*(\d{1,3})\s*", name or "")
+        if not m:
+            return None
+        words = re.findall(r"[a-zåäöéü]+", m.group(1).lower())
+        if not words:
+            return None
+        # initialer bara för flerordsnamn – en ensam bokstav före ett tal är för vanlig
+        initials = "".join(w[0] for w in words) if len(words) >= 2 else None
+        return initials, "".join(words), m.group(2)
+
+    @staticmethod
+    def _address_key_matches(key, letters, number):
+        initials, full, own_number = key
+        if number != own_number:
+            return False
+        return ((initials and letters == initials) or letters.endswith(full)
+                or (len(letters) >= 4 and full.startswith(letters)))
+
     def _find_invoice(self, company, ref, amount, all_invs, message=""):
         text = " ".join(t for t in (ref, message) if t)
         tokens = re.findall(r"\d{6,}", text)
@@ -336,6 +365,21 @@ class BankgirotImportWizard(models.TransientModel):
                 same_amount = [inv for inv in hits if abs(inv.amount_residual - amount) < 0.01]
                 if len(same_amount) == 1:
                     return same_amount[0]
+        # 2b) kund som heter "<ord> <nummer>" (en adress) skriven kortare: initialer ("EV11" för
+        #     "Exempelvägen 11", "ESV07" för "Exempel Södra väg 7"), utan nollutfyllnad
+        #     ("Exempelvägen 7" för "… 07") eller avkortad ("Exempelv 7")
+        pairs = self._letter_number_pairs(text)
+        if pairs:
+            hits = []
+            for inv in all_invs:
+                key = self._address_key(inv.partner_id.name if inv.partner_id else "")
+                if key and any(self._address_key_matches(key, letters, number) for letters, number in pairs):
+                    hits.append(inv)
+            if len(hits) == 1:
+                return hits[0]
+            same_amount = [inv for inv in hits if abs(inv.amount_residual - amount) < 0.01]
+            if len(same_amount) == 1:
+                return same_amount[0]
         # 3) fakturanumret skrivet som det står på fakturan ("INV/2026/0011", "1010")
         utext = text.upper()
         for inv in all_invs:

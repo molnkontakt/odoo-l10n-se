@@ -28,7 +28,9 @@ select.
 ## Matching
 
 Per detail row, in order: OCR reference (`payment_reference`), customer name in
-the reference or message (normalised), invoice number, amount. The result is
+the reference or message (normalised), a customer named as an address ("Example
+South road 07") written as initials ("ESR7"), without the zero padding or with the
+street name shortened, invoice number, amount. The result is
 posted as a note on the bank statement line ("split" with payer, amount and the
 matched invoice or the reason no match was found).
 
