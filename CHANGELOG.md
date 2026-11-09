@@ -477,6 +477,15 @@ one section per module. The format follows
 
 ## account_statement_import_bankgirot_xlsx
 
+### [19.0.1.5.5] — 2026-11-09
+
+- camt.054 from Swedbank (*Bankgiro betalningar*, *Redovisning camt.054*): the payer's message is
+  read from `Strd/AddtlRmtInf` as well as `Ustrd`. Swedbank puts the message there next to a CINV
+  document without a number, so most payments came through without a reference and were matched
+  on name and amount only.
+- Address initials after a lead word are found: "Kundnr. HCV16" matches the customer
+  "Hedvig Charlottas väg 16". Every word sequence before a number now also yields its shorter tails.
+
 ### [19.0.1.5.3] — 2026-09-29
 
 - Fixed: with several companies selected, a payment could be matched to another company's

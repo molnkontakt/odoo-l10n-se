@@ -125,6 +125,9 @@ class TestFindInvoiceByAddress(TransactionCase):
         self.assertEqual(self._find("ESV11"), self.south_11)
         self.assertEqual(self._find("esv07 betalning"), self.south_7)
         self.assertEqual(self._find("PV 5"), self.lane_5)
+        # a lead word before the initials ("Kundnr." from the payer's own bank template)
+        self.assertEqual(self._find("Kundnr. ESV11  Anna Testsson"), self.south_11)
+        self.assertEqual(self._find("Fastighet PV5"), self.lane_5)
 
     def test_full_or_shortened_without_padding(self):
         self.assertEqual(self._find("Årsavgift 2031 Exempel Södra väg 7"), self.south_7)

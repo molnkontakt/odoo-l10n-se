@@ -336,6 +336,62 @@ class TestCamt054(TransactionCase):
             ],
         )
 
+    def test_swedbank_message_in_additional_remittance_information(self):
+        """Swedbank (Bankgiro inbetalningar, 2026): every payer in its own <NtryDtls>, the
+        receiving Bankgiro per payer, and the payer's message in <Strd><AddtlRmtInf> next to a
+        CINV document without a number. The message is kept; a CINV number stays the reference."""
+
+        def tx(name, amount, number="", message=""):
+            nb = f"<Nb>{number}</Nb>" if number else ""
+            info = f"<AddtlRmtInf>{message}</AddtlRmtInf>" if message else ""
+            return f"""
+        <NtryDtls>
+          <TxDtls>
+            <AmtDtls><TxAmt><Amt Ccy="SEK">{amount}</Amt></TxAmt></AmtDtls>
+            <RltdPties>
+              <Dbtr><Nm>{name}</Nm><PstlAdr><StrtNm>EXEMPELVÄGEN 1</StrtNm></PstlAdr></Dbtr>
+              {_bg("CdtrAcct", "55555555")}
+            </RltdPties>
+            <RmtInf>
+              <Strd>
+                <RfrdDocInf><Tp><CdOrPrtry><Cd>CINV</Cd></CdOrPrtry></Tp>{nb}</RfrdDocInf>
+                <RfrdDocAmt><RmtdAmt Ccy="SEK">{amount}</RmtdAmt></RfrdDocAmt>{info}
+              </Strd>
+            </RmtInf>
+          </TxDtls>
+        </NtryDtls>"""
+
+        entry = f"""
+      <Ntry>
+        <Amt Ccy="SEK">7000.09</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Sts>BOOK</Sts>
+        <BookgDt><Dt>2026-10-30</Dt></BookgDt>
+        <BkTxCd><Domn><Cd>PMNT</Cd><Fmly><Cd>NTAV</Cd><SubFmlyCd>NTAV</SubFmlyCd></Fmly></Domn></BkTxCd>
+        {tx("Anna Testsson", "3000.09", number="203100482")}
+        {tx("Bo Exempelsson", "2000.00", number="INV/2031/0021")}
+        {tx("Cecilia Provsson", "1000.00", message="Exempelvägen 6 uttaxering 2031")}
+        {tx("David Nollsson", "1000.00", message="203100300")}
+      </Ntry>"""
+        (deposit,) = parse_camt054(_camt(entry))
+        self.assertEqual(deposit["total"], 7000.09)
+        self.assertEqual(deposit["receiver_bg"], RECEIVER_BG)
+        self.assertEqual(
+            deposit["details"],
+            [
+                {"sender": "Anna Testsson", "ref": "203100482", "bg": "", "amount": 3000.09, "message": ""},
+                {"sender": "Bo Exempelsson", "ref": "INV/2031/0021", "bg": "", "amount": 2000.0, "message": ""},
+                {
+                    "sender": "Cecilia Provsson",
+                    "ref": "",
+                    "bg": "",
+                    "amount": 1000.0,
+                    "message": "Exempelvägen 6 uttaxering 2031",
+                },
+                {"sender": "David Nollsson", "ref": "", "bg": "", "amount": 1000.0, "message": "203100300"},
+            ],
+        )
+
     def test_later_version_and_receiver_from_entry_reference(self):
         """camt.054.001.08: status as <Sts><Cd>, booking date as DtTm, the amount directly on
         TxDtls, the payer's name under Pty. Without a creditor account the receiving Bankgiro

@@ -171,7 +171,12 @@ def parse_camt054(file_bytes):
                 sender_bg = _bgnr(_child(tx, "RltdPties", "DbtrAcct"))
                 tx_amount = _to_number(_text(tx, "AmtDtls", "TxAmt", "Amt")) or _to_number(_text(tx, "Amt"))
                 rmt = _child(tx, "RmtInf")
-                message = " ".join(u.text.strip() for u in _children(rmt, "Ustrd") if u.text)
+                # Free text: <Ustrd>, and <Strd><AddtlRmtInf> where Swedbank puts the payer's
+                # message ("202600300", "Example road 6 uttaxering 2026") next to an empty CINV.
+                texts = [u.text.strip() for u in _children(rmt, "Ustrd") if u.text]
+                texts += [a.text.strip() for strd in _children(rmt, "Strd")
+                          for a in _children(strd, "AddtlRmtInf") if a.text]
+                message = " ".join(t for t in texts if t)
                 refs = []
                 for strd in _children(rmt, "Strd"):
                     ref = _text(strd, "CdtrRefInf", "Ref") or _text(strd, "RfrdDocInf", "Nb")
@@ -313,9 +318,15 @@ class BankgirotImportWizard(models.TransientModel):
     @staticmethod
     def _letter_number_pairs(text):
         """("bokstäver", "nummer") ur texten: bokstavsord, ev. med mellanslag/punkt emellan, direkt följda
-        av ett tal på högst tre siffror utan inledande nollor. Längre tal (år, OCR) räknas inte."""
+        av ett tal på högst tre siffror utan inledande nollor. Längre tal (år, OCR) räknas inte.
+        Varje ordföljd ger också sina kortare svansar, så att ett ledord inte skymmer adressen:
+        "Kundnr. HCV16" ger både "kundnrhcv" och "hcv"."""
         found = re.findall(r"([a-zåäöéü]+(?:[ .]+[a-zåäöéü]+)*)[ .]*0*(\d{1,3})(?!\d)", (text or "").lower())
-        return [(re.sub(r"[ .]", "", letters), number) for letters, number in found]
+        pairs = []
+        for letters, number in found:
+            words = re.split(r"[ .]+", letters)
+            pairs += [("".join(words[i:]), number) for i in range(len(words))]
+        return pairs
 
     @staticmethod
     def _address_key(name):
