@@ -10,7 +10,8 @@
                         <h1>Bankgirot insättningsuppgifter</h1>
                         <p class="text-muted">
                             Ladda upp en eller flera filer: <code>.xlsx</code> från Bankgirots Insättningsuppgifter
-                            eller <code>.xml</code> (camt.054, ISO 20022) från banken.
+                            <code>.xml</code> (camt.054, ISO 20022) från banken, eller <code>.csv</code> från SEB:s internetkontor
+                            (Insättningar och fakturainbetalningar).
                             Verktyget matchar varje detaljrad mot befintliga bankrader och kundfakturor,
                             sätter partner på bankraden om alla detaljer pekar på samma kund, och postar en chatter-anteckning
                             med per-faktura uppdelning.

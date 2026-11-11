@@ -240,3 +240,51 @@ class TestCompanyScope(TransactionCase):
         self.assertIn("Matchade: 1", str(wizard.result_html))
         self.assertEqual(line_b.partner_id, self.inv_b.partner_id)
         self.assertFalse(line_a.partner_id)
+
+    # ── SEB CSV: a day's payments on one bank line, or on several ───────
+
+    def _line(self, company, amount, payment_ref="Bankgiro Receivables BG 55555555"):
+        line = self._bank_line(company, payment_ref)
+        line.amount = amount
+        return line
+
+    @staticmethod
+    def _seb_day(*payments):
+        """parse_seb_csv's group for DEPOSIT_DATE: ``payments`` are (reference, amount)."""
+        details = [{"sender": "TESTBYRÅN AB", "ref": ref, "bg": "", "amount": amount, "message": ""}
+                   for ref, amount in payments]
+        return {"date": DEPOSIT_DATE, "total": round(sum(a for _r, a in payments), 2), "details": details,
+                "receiver_bg": RECEIVER_BG, "split_fallback": True}
+
+    def test_seb_day_on_one_bank_line_stays_together(self):
+        self._line(self.company_b, 1250.0)
+        self._line(self.company_b, 1000.0)
+        day = self._seb_day(("1", 1000.0), ("2", 250.0))
+        self.assertEqual(self.wizard._split_if_unmatched(day), [day])
+
+    def test_seb_day_on_several_bank_lines_is_split(self):
+        self._line(self.company_b, 1000.0)
+        self._line(self.company_b, 250.0)
+        parts = self.wizard._split_if_unmatched(self._seb_day(("1", 1000.0), ("2", 250.0)))
+        self.assertEqual([(p["total"], [d["ref"] for d in p["details"]]) for p in parts],
+                         [(1000.0, ["1"]), (250.0, ["2"])])
+
+    def test_seb_day_is_not_split_without_a_line_per_payment(self):
+        """One payment without its own line, or two payments of the same amount (one line found
+        twice): the day stays together and the result says no bank line matched."""
+        self._line(self.company_b, 1000.0)
+        for day in (self._seb_day(("1", 1000.0), ("2", 250.0)), self._seb_day(("1", 1000.0), ("2", 1000.0))):
+            self.assertEqual(self.wizard._split_if_unmatched(day), [day])
+
+    def test_seb_csv_through_the_wizard(self):
+        """B's invoice paid by OCR number, on a day SEB booked as two bank lines."""
+        line_b = self._line(self.company_b, 1000.0)
+        other = self._line(self.company_b, 77.0)
+        csv = (f"Bokförd;Avsändare;Referens;Bankgiro;Belopp\n"
+               f"{DEPOSIT_DATE};TESTBYRÅN AB;{self.ocr};{RECEIVER_BG};1 000,00\n"
+               f"{DEPOSIT_DATE};OKÄND AB;;{RECEIVER_BG};77,00\n").encode()
+        wizard = self.wizard.create({"file_ids": [Command.create({"name": "seb.csv", "raw": csv})]})
+        wizard.action_import()
+        self.assertIn("Detaljer: 2 | Matchade: 1", str(wizard.result_html))
+        self.assertEqual(line_b.partner_id, self.inv_b.partner_id)
+        self.assertFalse(other.partner_id)

@@ -202,11 +202,80 @@ def parse_camt054(file_bytes):
     return result
 
 
+# ── SEB internetkontoret: "Insättningar och fakturainbetalningar" (CSV) ────
+
+SEB_CSV_COLUMNS = {"bokförd": "date", "avsändare": "sender", "referens": "ref",
+                   "bankgiro": "receiver_bg", "belopp": "amount", "meddelande": "message"}
+
+
+def _seb_csv_header(text):
+    """Kolumnnamn → index ur SEB-exportens första rad, eller None om det inte är en sådan fil."""
+    first = text.split("\n", 1)[0].strip().lower()
+    if ";" not in first:
+        return None
+    names = [c.strip().strip('"') for c in first.split(";")]
+    index = {SEB_CSV_COLUMNS[n]: i for i, n in enumerate(names) if n in SEB_CSV_COLUMNS}
+    return index if {"date", "sender", "amount"} <= index.keys() else None
+
+
+def _decode_csv(file_bytes):
+    try:
+        return file_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return file_bytes.decode("cp1252")
+
+
+def parse_seb_csv(file_bytes):
+    """SEB:s export *Insättningar och fakturainbetalningar* (internetkontoret, semikolonseparerad):
+    en rad per betalning med datum, avsändare, referens, mottagande bankgiro och belopp. SEB bokför
+    bankgiroinbetalningarna som en klumpsumma per dag, så raderna grupperas per bokföringsdag och
+    mottagande bankgiro till samma struktur som XLSX-tolken. Betalarens eget bankgiro finns inte
+    i exporten.
+
+    ``split_fallback``: SEB delar ibland en dags inbetalningar på flera bankrader; hittas ingen
+    bankrad med dagssumman provas varje betalning för sig (se ``action_import``)."""
+    import csv
+
+    text = _decode_csv(file_bytes)
+    index = _seb_csv_header(text)
+    if index is None:
+        # inget _(): tolken körs utan env, och felet visas ändå bara i importens resultattabell
+        raise UserError("Okänt CSV-format: väntade SEB:s Insättningar och fakturainbetalningar "
+                        "(Bokförd;Avsändare;Referens;Bankgiro;Belopp).")
+
+    def col(row, name):
+        i = index.get(name)
+        return row[i].strip() if i is not None and i < len(row) else ""
+
+    groups = {}
+    for row in list(csv.reader(io.StringIO(text), delimiter=";"))[1:]:
+        if not any(c.strip() for c in row):
+            continue
+        date = col(row, "date")[:10]
+        amount = _to_number(col(row, "amount"))
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) or not amount or amount <= 0:
+            continue
+        receiver_bg = col(row, "receiver_bg") or None
+        groups.setdefault((date, receiver_bg), []).append({
+            "sender": col(row, "sender"), "ref": col(row, "ref"), "bg": "",
+            "amount": amount, "message": col(row, "message"),
+        })
+    return [
+        {"date": date, "total": round(sum(d["amount"] for d in details), 2), "details": details,
+         "receiver_bg": receiver_bg, "split_fallback": True}
+        for (date, receiver_bg), details in sorted(groups.items(), key=lambda kv: kv[0][0])
+    ]
+
+
 def parse_deposit_file(file_bytes):
-    """XLSX (Bankgirot) eller camt.054 (XML) → lista av insättningar."""
+    """XLSX (Bankgirot), camt.054 (XML) eller SEB-CSV → lista av insättningar."""
     head = file_bytes[:512].lstrip()
     if head.startswith(b"<") or b"camt.054" in head:
         return parse_camt054(file_bytes)
+    # an .xlsx is a zip ("PK"); the first 512 bytes may end inside a character, hence errors="replace"
+    if not head.startswith(b"PK") and any(
+            _seb_csv_header(head.decode(enc, errors="replace")) is not None for enc in ("utf-8-sig", "cp1252")):
+        return parse_seb_csv(file_bytes)
     return [parse_bankgirot_xlsx(file_bytes)]
 
 
@@ -226,8 +295,9 @@ class BankgirotImportWizard(models.TransientModel):
     _description = "Importera Bankgirot insättningsuppgifter"
 
     file_ids = fields.Many2many(
-        "ir.attachment", string="Filer (XLSX eller camt.054)", required=True,
-        help="Bankgirots Insättningsuppgifter (.xlsx) eller bankens camt.054-avisering (.xml).",
+        "ir.attachment", string="Filer (XLSX, camt.054 eller SEB-CSV)", required=True,
+        help="Bankgirots Insättningsuppgifter (.xlsx), bankens camt.054-avisering (.xml) eller SEB:s "
+             "Insättningar och fakturainbetalningar (.csv).",
     )
     result_html = fields.Html(string="Resultat", readonly=True)
 
@@ -465,6 +535,22 @@ class BankgirotImportWizard(models.TransientModel):
             lines = lines.filtered(lambda ln: digits in (ln.payment_ref or "")) or lines
         return lines[:1]
 
+    def _split_if_unmatched(self, bg_data):
+        """En dagsgrupp ur SEB-CSV:n (``split_fallback``) vars summa ingen bankrad har: varje betalning
+        för sig, när var och en har en egen bankrad den dagen. Annars gruppen oförändrad, så att
+        resultatet säger "Ingen matchande bankrad" för dagssumman."""
+        details = bg_data.get("details") or []
+        if not bg_data.get("split_fallback") or len(details) < 2 or not bg_data.get("date") or \
+                self._find_statement_line(bg_data["date"], bg_data["total"], bg_data.get("receiver_bg")):
+            return [bg_data]
+        parts = [{**bg_data, "total": d["amount"], "details": [d], "split_fallback": False} for d in details]
+        # två betalningar med samma belopp kräver två bankrader; _find_statement_line ger alltid den första
+        amounts = [p["total"] for p in parts]
+        if len(set(amounts)) != len(amounts) or not all(
+                self._find_statement_line(p["date"], p["total"], p.get("receiver_bg")) for p in parts):
+            return [bg_data]
+        return parts
+
     def _propose_reconcile(self, stl, enriched, auto):
         """Lägger de matchade fakturorna som förslag i avstämningsvyn (account_reconcile_oca:s
         reconcile_data_info), så att bankraden bara behöver bekräftas. Med ``auto`` (journalvalet)
@@ -607,7 +693,7 @@ class BankgirotImportWizard(models.TransientModel):
     def action_import(self):
         self.ensure_one()
         if not self.file_ids:
-            raise UserError(_("Välj minst en fil (Bankgirot-XLSX eller camt.054)."))
+            raise UserError(_("Välj minst en fil (Bankgirot-XLSX, camt.054 eller SEB-CSV)."))
 
         invoice_index = {}
         result_rows = []
@@ -628,7 +714,8 @@ class BankgirotImportWizard(models.TransientModel):
                     f"<tr><td>{att.name}</td><td colspan='4' style='color:orange'>"
                     f"Inga insättningar i filen</td></tr>")
             for bg_data in deposits:
-                result_rows.append(self._import_deposit(att, bg_data, invoice_index, counters))
+                for part in self._split_if_unmatched(bg_data):
+                    result_rows.append(self._import_deposit(att, part, invoice_index, counters))
 
         total_details, total_matched, total_partner_set = (
             counters["details"], counters["matched"], counters["partner_set"])

@@ -1,4 +1,4 @@
-# Bank statement import: Bankgiro deposit details (Bankgirot XLSX or camt.054)
+# Bank statement import: Bankgiro deposit details (Bankgirot XLSX, camt.054 or SEB CSV)
 
 Bankgiro deposits arrive on the bank statement as one lump sum per day, without
 payer or reference. Bankgirot's *Insättningsuppgifter → Detaljer* export (XLSX)
@@ -6,6 +6,18 @@ has the individual payments, and so does the bank's ISO 20022 **camt.054**
 notification (Bank-to-Customer Debit/Credit Notification, `.001.02` and later). This
 wizard reads either file, matches each payment to an open customer invoice and
 annotates, or reconciles, the bank line.
+
+## SEB CSV
+
+SEB's internet bank export *Insättningar och fakturainbetalningar* (semicolon separated:
+`Bokförd;Avsändare;Referens;Bankgiro;Belopp`, optionally `Meddelande`) has one row per payment.
+SEB books a day's Bankgiro payments as one bank line, so the rows are grouped per booking day and
+receiving Bankgiro (the `Bankgiro` column). Columns are found by name; UTF-8 (with or without BOM)
+and Windows-1252 are read. The payer's own Bankgiro is not in the export.
+
+When no bank line has the day's total (SEB sometimes books a day as several lines), each payment is
+tried on its own: only when every payment has its own line that day, and no two payments share an
+amount. Otherwise the day is reported as *Ingen matchande bankrad*.
 
 ## camt.054
 

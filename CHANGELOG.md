@@ -477,6 +477,17 @@ one section per module. The format follows
 
 ## account_statement_import_bankgirot_xlsx
 
+### [19.0.1.6.0] — 2026-11-11
+
+- SEB's *Insättningar och fakturainbetalningar* export from the internet bank (semicolon CSV:
+  *Bokförd;Avsändare;Referens;Bankgiro;Belopp*) is read as a third deposit-detail format. SEB is
+  moving the Bankgiro deposit details from Bankgirot's pages to the internet bank, where this CSV is
+  the export. Payments are grouped per booking day and receiving Bankgiro; columns are found by
+  name; UTF-8 (with or without BOM) and Windows-1252 are accepted.
+- SEB sometimes books one day's Bankgiro payments as several bank lines. When no bank line has the
+  day's total, each payment is tried on its own, but only when every payment then has its own line
+  (and no two payments share an amount); otherwise the day is reported as unmatched.
+
 ### [19.0.1.5.5] — 2026-11-09
 
 - camt.054 from Swedbank (*Bankgiro betalningar*, *Redovisning camt.054*): the payer's message is

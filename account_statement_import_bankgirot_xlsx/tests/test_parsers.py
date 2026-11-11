@@ -12,6 +12,7 @@ import openpyxl
 from lxml import etree
 
 from odoo import Command
+from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 from ..wizards.bankgirot_import_wizard import (
@@ -22,6 +23,7 @@ from ..wizards.bankgirot_import_wizard import (
     parse_bankgirot_xlsx,
     parse_camt054,
     parse_deposit_file,
+    parse_seb_csv,
 )
 
 NBSP = "\xa0"
@@ -469,8 +471,62 @@ class TestCamt054(TransactionCase):
 # ── File type and helpers ───────────────────────────────────────────────
 
 
+# ── SEB CSV (internetkontoret: Insättningar och fakturainbetalningar) ───
+
+SEB_CSV = (
+    "﻿Bokförd;Avsändare;Referens;Bankgiro;Belopp\n"
+    f"2026-11-02;EXEMPEL ÅKERI AB;1023;{RECEIVER_BG};777,26\n"
+    f"2026-11-02;PROVBOLAGET AB;1022;{RECEIVER_BG};349,36\n"
+    f"2026-10-21;TESTBYRÅN AB;1012;{RECEIVER_BG};13 865,00\n"
+    f"2026-10-21;TESTBYRÅN AB;203100425;{RECEIVER_BG};1 372,45\n"
+    f"2026-10-21;TESTBYRÅN AB;1009;{RECEIVER_BG};5{NBSP}489,80\n"
+    "\n"
+).encode()
+
+
+@tagged("post_install", "-at_install")
+class TestSebCsv(TransactionCase):
+    def test_payments_grouped_per_booking_day(self):
+        """SEB books a day's Bankgiro payments as one sum: one deposit per day, oldest first."""
+        deposits = parse_seb_csv(SEB_CSV)
+        self.assertEqual([(d["date"], d["total"], d["receiver_bg"]) for d in deposits], [
+            ("2026-10-21", 20727.25, RECEIVER_BG),
+            ("2026-11-02", 1126.62, RECEIVER_BG),
+        ])
+        self.assertEqual(deposits[0]["details"][1], {
+            "sender": "TESTBYRÅN AB", "ref": "203100425", "bg": "", "amount": 1372.45, "message": ""})
+        self.assertTrue(all(d["split_fallback"] for d in deposits))
+
+    def test_windows_encoding_and_line_endings(self):
+        cp1252 = SEB_CSV.decode("utf-8-sig").replace("\n", "\r\n").encode("cp1252")
+        self.assertEqual(parse_seb_csv(cp1252), parse_seb_csv(SEB_CSV))
+
+    def test_columns_found_by_name(self):
+        """Another column order, and a message column, still read right."""
+        data = (f"Belopp;Bokförd;Bankgiro;Avsändare;Referens;Meddelande\n"
+                f"500,00;2026-10-01;{RECEIVER_BG};PROVBOLAGET AB;;faktura 1014\n").encode()
+        [deposit] = parse_seb_csv(data)
+        self.assertEqual(deposit["details"], [{
+            "sender": "PROVBOLAGET AB", "ref": "", "bg": "", "amount": 500.0, "message": "faktura 1014"}])
+
+    def test_rows_without_date_or_positive_amount_are_skipped(self):
+        data = (f"Bokförd;Avsändare;Referens;Bankgiro;Belopp\n"
+                f";PROVBOLAGET AB;1;{RECEIVER_BG};10,00\n"
+                f"2026-10-01;PROVBOLAGET AB;2;{RECEIVER_BG};0,00\n"
+                f"2026-10-01;PROVBOLAGET AB;3;{RECEIVER_BG};-10,00\n").encode()
+        self.assertEqual(parse_seb_csv(data), [])
+
+    def test_other_csv_is_refused(self):
+        with self.assertRaises(UserError):
+            parse_seb_csv(b"Datum;Text;Summa\n2026-10-01;x;1,00\n")
+
+
 @tagged("post_install", "-at_install")
 class TestParseDepositFile(TransactionCase):
+    def test_seb_csv(self):
+        self.assertEqual(parse_deposit_file(SEB_CSV), parse_seb_csv(SEB_CSV))
+        self.assertEqual(parse_deposit_file(SEB_CSV.decode("utf-8-sig").encode("cp1252")), parse_seb_csv(SEB_CSV))
+
     def test_xlsx_is_one_deposit(self):
         data = _sheet(PAYERS)
         self.assertEqual(parse_deposit_file(data), [parse_bankgirot_xlsx(data)])
