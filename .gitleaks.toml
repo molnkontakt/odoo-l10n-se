@@ -1,0 +1,9 @@
+# Gitleaks configuration. Keeps the default rules and allows the hits listed below.
+# Reviewed 2026-11-30: each one is a false positive, see the description.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "An ir.config_parameter key name, not a secret"
+targetRules = ["generic-api-key"]
+regexes = ['''^l10n_se_bolagsverket\.[a-z]+$''']
