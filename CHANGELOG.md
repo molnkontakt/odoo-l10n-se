@@ -114,6 +114,14 @@ one section per module. The format follows
 
 ## l10n_se_payment_file_seb_csv
 
+### [19.0.1.3.0] — 2026-12-08
+
+- Overdue bills get the earliest payment date the bank takes instead of always today: today
+  before the cut-off (09:45 Swedish time, `SAME_DAY_CUTOFF` in `lib/seb_csv.py`), otherwise the
+  next Swedish bank day. SEB refused a file uploaded in the evening with Bankgiro payments dated
+  the same day. The date for *Same date for all* starts at the same date.
+- Warning on a Bankgiro or Plusgiro payment that is still dated today after the cut-off.
+
 ### [19.0.1.2.0] — 2026-09-29
 
 - *Payee requires OCR* and *Payee accepts only messages* moved to `l10n_se_bank_account`, so the

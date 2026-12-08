@@ -366,8 +366,8 @@ msgstr "Förfallodatum"
 
 #. module: l10n_se_payment_file_seb_csv
 #: model:ir.model.fields.selection,name:l10n_se_payment_file_seb_csv.selection__l10n_se_payment_export_wizard__date_mode__due
-msgid "Due date (today at the earliest)"
-msgstr "Förfallodatum (tidigast i dag)"
+msgid "Due date (earliest possible if overdue)"
+msgstr "Förfallodatum (tidigast möjliga om förfallen)"
 
 #. module: l10n_se_payment_file_seb_csv
 #: model:ir.actions.act_window,name:l10n_se_payment_file_seb_csv.action_l10n_se_payment_export_wizard
@@ -1435,6 +1435,17 @@ msgstr ""
 "Fakturans belopp att betala är nu lägre än beloppet i filen: den har "
 "betalats eller krediterats på annat sätt. Ta bort betalningen i "
 "internetbanken innan du signerar."
+
+#. module: l10n_se_payment_file_seb_csv
+#. odoo-python
+#: code:addons/l10n_se_payment_file_seb_csv/models/account_move.py:0
+msgid ""
+"The payment date %(date)s is today and it is past %(time)s: the bank may "
+"refuse a Bankgiro or Plusgiro payment dated today. Choose the next bank day."
+msgstr ""
+"Betaldagen %(date)s är i dag och klockan är efter %(time)s: banken kan "
+"avvisa en bankgiro- eller plusgirobetalning med dagens datum. Välj nästa "
+"bankdag."
 
 #. module: l10n_se_payment_file_seb_csv
 #. odoo-python

@@ -1,4 +1,7 @@
 import re
+from datetime import timedelta
+
+import pytz
 
 from odoo import api, fields, models
 from odoo.addons.l10n_se_bank_account.lib import se_bank
@@ -105,13 +108,34 @@ class AccountMove(models.Model):
             return candidates, True
         return Bank, False
 
+    @api.model
+    def _l10n_se_seb_same_day_closed(self):
+        """True when the bank no longer takes a payment dated today: after the cut-off
+        (seb_csv.SAME_DAY_CUTOFF, Swedish time) or on a day that is not a bank day."""
+        now = pytz.utc.localize(fields.Datetime.now()).astimezone(
+            pytz.timezone(seb_csv.SAME_DAY_TIMEZONE)
+        )
+        return not se_bank.is_bank_day(now.date()) or now.time() >= seb_csv.SAME_DAY_CUTOFF
+
+    @api.model
+    def _l10n_se_seb_earliest_payment_date(self):
+        """Today while the bank still takes payments dated today, else the next bank day."""
+        day = fields.Date.context_today(self)
+        if not self._l10n_se_seb_same_day_closed():
+            return day
+        day += timedelta(days=1)
+        while not se_bank.is_bank_day(day):
+            day += timedelta(days=1)
+        return day
+
     def _l10n_se_seb_default_payment_date(self):
-        """The last Swedish bank day on or before the due date, so the payment is not late; today
-        at the earliest."""
+        """The last Swedish bank day on or before the due date, so the payment is not late; the
+        earliest date the bank takes (see _l10n_se_seb_earliest_payment_date) when that has
+        passed."""
         self.ensure_one()
-        today = fields.Date.context_today(self)
+        earliest = self._l10n_se_seb_earliest_payment_date()
         due = self.invoice_date_due
-        return max(se_bank.previous_bank_day(due), today) if due else today
+        return max(se_bank.previous_bank_day(due), earliest) if due else earliest
 
     def _l10n_se_seb_default_reference(self, bank):
         """(reference type, reference) the payee sees: a valid OCR number when paying to a
@@ -260,6 +284,20 @@ class AccountMove(models.Model):
                 _(
                     "The payment date %(date)s is in the past.",
                     date=format_date(self.env, payment_date),
+                )
+            )
+        elif (
+            payment_date == today
+            and bank.l10n_se_account_type in GIRO_TYPES
+            and se_bank.is_bank_day(today)
+            and self._l10n_se_seb_same_day_closed()
+        ):
+            warnings.append(
+                _(
+                    "The payment date %(date)s is today and it is past %(time)s: the bank may "
+                    "refuse a Bankgiro or Plusgiro payment dated today. Choose the next bank day.",
+                    date=format_date(self.env, payment_date),
+                    time=seb_csv.SAME_DAY_CUTOFF.strftime("%H:%M"),
                 )
             )
         elif not se_bank.is_bank_day(payment_date):

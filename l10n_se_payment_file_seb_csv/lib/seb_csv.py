@@ -20,7 +20,7 @@ change the constant there; nothing else in the module hard-codes these choices.
 """
 
 import re
-from datetime import date
+from datetime import date, time
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import NamedTuple
 
@@ -107,6 +107,14 @@ QUOTED_COLUMNS = frozenset()
 
 # "Betaldatum": date format (strftime). VERIFY with a test upload.
 DATE_FORMAT = "%Y-%m-%d"
+
+# Last time of day (Europe/Stockholm) a payment dated today is still accepted. After it, and on
+# days that are not bank days, the earliest payment date offered is the next bank day. VERIFY:
+# SEB publishes 09:45 for Bankgiro/Plusgiro payments of private customers and nothing for the
+# file upload; an upload at 18:32 was refused with "Det går inte att skicka den här betaltypen
+# det här datumet. Välj ett senare betaldatum." (2026-12-08).
+SAME_DAY_CUTOFF = time(9, 45)
+SAME_DAY_TIMEZONE = "Europe/Stockholm"
 
 # "Till konto - format (IBAN/BBAN/BG/PG)": code per Swedish account type (the keys are the
 # account types of l10n_se_bank_account). VERIFY spelling and case with a test upload; the codes

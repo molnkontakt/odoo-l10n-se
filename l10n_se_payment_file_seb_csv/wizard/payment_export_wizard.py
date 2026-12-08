@@ -35,12 +35,15 @@ class L10nSePaymentExportWizard(models.TransientModel):
         related="journal_id.l10n_se_seb_csv_from_account", string="From account"
     )
     date_mode = fields.Selection(
-        [("due", "Due date (today at the earliest)"), ("fixed", "Same date for all")],
+        [("due", "Due date (earliest possible if overdue)"), ("fixed", "Same date for all")],
         string="Payment date",
         default="due",
         required=True,
     )
-    payment_date = fields.Date(string="Date", default=fields.Date.context_today)
+    payment_date = fields.Date(
+        string="Date",
+        default=lambda self: self.env["account.move"]._l10n_se_seb_earliest_payment_date(),
+    )
     line_ids = fields.One2many("l10n_se.payment.export.wizard.line", "wizard_id", string="Bills")
     currency_id = fields.Many2one(
         "res.currency", readonly=True, default=lambda self: self.env.ref("base.SEK")

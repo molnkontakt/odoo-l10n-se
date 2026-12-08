@@ -36,8 +36,10 @@ check digits and the account number as payment files write it). No OCA modules a
 3. **Review.** The wizard checks every bill and lists, above the bills, why a bill cannot be paid
    (*Blocked*) and what needs attention (*Warning*); the status column marks the bill. Blocked bills
    are left out; warnings must be acknowledged with *I have read the warnings* under the list. The bank account, amount, payment date and the reference the payee sees can be
-   changed per bill. Payment date: the last Swedish bank day on or before the due date (today at
-   the earliest), or one date for all. A bill you untick stays unticked when you change other
+   changed per bill. Payment date: the last Swedish bank day on or before the due date, or one
+   date for all. An overdue bill gets the earliest date the bank takes: today before the cut-off
+   (`SAME_DAY_CUTOFF` in `lib/seb_csv.py`, 09:45 Swedish time), otherwise the next bank day. SEB
+   refuses a Bankgiro payment dated today when the file is uploaded later in the day. A bill you untick stays unticked when you change other
    values; ticking *I have read the warnings* is taken back when the warnings change.
 4. **Generate file.** A payment file (batch) `SEBYYYY-NNNN` is created with the CSV attached.
    Its chatter and every bill's chatter record what was sent; the bill form shows *Exported to

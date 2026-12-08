@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import psycopg2
+from freezegun import freeze_time
 
 from odoo import Command, fields
 from odoo.addons.l10n_se_bank_account.lib import se_bank
@@ -433,7 +434,8 @@ class TestSebCsvExport(TransactionCase):
         sunday = self.today + timedelta(days=(6 - self.today.weekday()) % 7 + 14)
         on_sunday = self._bill(due=sunday)
         wizard = self._wizard(overdue | later | on_sunday)
-        self.assertEqual(self._line(wizard, overdue).payment_date, self.today)
+        earliest = self.env["account.move"]._l10n_se_seb_earliest_payment_date()
+        self.assertEqual(self._line(wizard, overdue).payment_date, earliest)
         self.assertEqual(
             self._line(wizard, later).payment_date,
             se_bank.previous_bank_day(self.today + timedelta(days=20)),
@@ -455,7 +457,41 @@ class TestSebCsvExport(TransactionCase):
         self.assertIn("not a bank day", self._line(wizard, later).warnings)
         wizard.date_mode = "due"
         wizard._onchange_date_mode()
-        self.assertEqual(self._line(wizard, overdue).payment_date, self.today)
+        self.assertEqual(self._line(wizard, overdue).payment_date, earliest)
+
+    def test_same_day_cutoff(self):
+        """After the bank's cut-off, and on days that are not bank days, an overdue bill is
+        paid the next bank day; a Bankgiro payment still dated today gets a warning."""
+        Move = self.env["account.move"]
+        day = fields.Date.to_date
+        for utc_now, expected in (
+            ("2026-12-08 08:00:00", "2026-12-08"),  # Tuesday 09:00 Swedish time
+            ("2026-12-08 08:45:00", "2026-12-09"),  # 09:45: closed
+            ("2026-12-08 17:32:00", "2026-12-09"),  # the upload SEB refused
+            ("2026-06-09 07:30:00", "2026-06-09"),  # summer time: 09:30
+            ("2026-06-09 07:50:00", "2026-06-10"),  # summer time: 09:50
+            ("2026-12-11 15:00:00", "2026-12-14"),  # Friday afternoon -> Monday
+            ("2026-12-12 07:00:00", "2026-12-14"),  # Saturday morning -> Monday
+            ("2026-12-23 12:00:00", "2026-12-28"),  # over Christmas
+        ):
+            with freeze_time(utc_now):
+                self.assertEqual(Move._l10n_se_seb_earliest_payment_date(), day(expected), utc_now)
+        with freeze_time("2026-12-08 17:32:00"):
+            overdue = self._bill(due=day("2026-11-30"))
+            later = self._bill(due=day("2026-12-28"))
+            wizard = self._wizard(overdue | later)
+            self.assertEqual(wizard.payment_date, day("2026-12-09"))
+            line = self._line(wizard, overdue)
+            self.assertEqual(line.payment_date, day("2026-12-09"))
+            self.assertEqual(self._line(wizard, later).payment_date, day("2026-12-28"))
+            self.assertNotIn("is today", line.warnings or "")
+            line.payment_date = day("2026-12-08")
+            self.assertIn("is today and it is past 09:45", line.warnings)
+            self.assertEqual(line.status, "warning")
+        with freeze_time("2026-12-08 08:00:00"):
+            wizard = self._wizard(overdue)
+            self.assertEqual(self._line(wizard, overdue).payment_date, day("2026-12-08"))
+            self.assertNotIn("is today", self._line(wizard, overdue).warnings or "")
 
     def test_without_selection_takes_the_bills_to_pay(self):
         open_bill = self._bill(ref="F-15001")
