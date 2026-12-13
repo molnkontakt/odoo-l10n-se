@@ -126,14 +126,14 @@ class TestReconcileAmounts(TransactionCase):
                 before = self._state(line, invoices)
                 real_add = type(line)._add_account_move_line
 
-                def add_with_unverified_proposal(statement, receivable):
-                    real_add(statement, receivable)
+                def add_with_unverified_proposal(statement, receivable, *, issue=invalid, add=real_add):
+                    add(statement, receivable)
                     proposal = deepcopy(statement.reconcile_data_info)
                     counterparts = [row for row in proposal["data"] if row.get("counterpart_line_ids")]
                     if len(counterparts) == 2:
-                        if invalid == "identity":
+                        if issue == "identity":
                             counterparts[1]["counterpart_line_ids"] = counterparts[0]["counterpart_line_ids"]
-                        elif invalid == "amount":
+                        elif issue == "amount":
                             for row in counterparts:
                                 row["amount"] = row["currency_amount"] = -50.0
                         else:
