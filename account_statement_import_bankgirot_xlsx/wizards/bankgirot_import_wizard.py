@@ -15,6 +15,7 @@ import codecs
 import datetime
 import io
 import logging
+import math
 import re
 
 from lxml import etree
@@ -551,40 +552,98 @@ class BankgirotImportWizard(models.TransientModel):
             return [bg_data]
         return parts
 
+    def _auto_reconcile_issue(self, stl, allocations, proposal):
+        """Check that the proposed entries match full invoice residuals row by row."""
+        currency = stl.currency_id
+        if stl.foreign_currency_id or currency != stl.company_id.currency_id:
+            return _("valutan måste granskas manuellt")
+
+        expected = {}
+        for detail, receivable in allocations:
+            invoice = detail["inv"]
+            if invoice.currency_id != currency or receivable.currency_id != currency:
+                return _("valutan måste granskas manuellt")
+            paid = detail.get("amount")
+            if (
+                not isinstance(paid, (int, float))
+                or not math.isfinite(paid)
+                or currency.compare_amounts(paid, 0.0) <= 0
+                or currency.compare_amounts(paid, invoice.amount_residual)
+            ):
+                return _("beloppet på detaljraden stämmer inte med fakturans restbelopp")
+            expected[receivable.id] = paid
+
+        if currency.compare_amounts(math.fsum(expected.values()), stl.amount):
+            return _("detaljradernas summa stämmer inte med bankraden")
+
+        for entry in proposal.get("data") or []:
+            kind = entry.get("kind")
+            if kind == "liquidity":
+                continue
+            counterpart_ids = entry.get("counterpart_line_ids") or []
+            if kind != "other" or len(counterpart_ids) != 1:
+                return _("förslaget innehåller en omatchad bokföringsrad")
+            paid = expected.pop(counterpart_ids[0], None)
+            amount = entry.get("amount")
+            currency_amount = entry.get("currency_amount")
+            if (
+                paid is None
+                or entry.get("line_currency_id") != currency.id
+                or not isinstance(amount, (int, float))
+                or not isinstance(currency_amount, (int, float))
+                or not math.isfinite(amount)
+                or not math.isfinite(currency_amount)
+                or currency.compare_amounts(-amount, paid)
+                or currency.compare_amounts(-currency_amount, paid)
+            ):
+                return _("förslagets belopp stämmer inte med detaljraden")
+        if expected:
+            return _("förslaget saknar en matchad fakturarad")
+        return ""
+
     def _propose_reconcile(self, stl, enriched, auto):
-        """Lägger de matchade fakturorna som förslag i avstämningsvyn (account_reconcile_oca:s
-        reconcile_data_info), så att bankraden bara behöver bekräftas. Med ``auto`` (journalvalet)
-        bekräftas den direkt när det är entydigt: varje detaljrad har en egen faktura, ingen faktura
-        förekommer två gånger, och restbeloppen summerar till bankraden."""
+        """Stage a proposal and confirm it only when every full payment is verified."""
         if not hasattr(stl, "_add_account_move_line"):
             return " · <i>inget förslag: account_reconcile_oca saknas</i>"
-        invoices, seen = [], set()
-        for x in enriched:
-            inv = x.get("inv")
+        matched, seen = [], set()
+        for detail in enriched:
+            inv = detail.get("inv")
             if inv and inv.id not in seen and inv.amount_residual > 0:
-                invoices.append(inv)
+                matched.append(detail)
                 seen.add(inv.id)
-        if not invoices:
+        if not matched:
             return " · <i>inget förslag: ingen faktura matchade</i>"
-        complete = len(invoices) == len(enriched)
+        complete = len(matched) == len(enriched)
         try:
-            # Börja från rent bord: avstämningsvyn sparar ett halvfärdigt läge om raden varit öppen,
-            # och _add_account_move_line bygger vidare på det som ligger där.
+            # Start with a clean proposal even if the reconciliation view was edited earlier.
             stl.clean_reconcile()
-            for inv in invoices:
+            allocations = []
+            for detail in matched:
+                inv = detail["inv"]
                 receivable = inv.line_ids.filtered(
                     lambda ln: ln.account_id.account_type == "asset_receivable" and not ln.reconciled)
                 if len(receivable) != 1:
                     stl.clean_reconcile()
                     return f" · <i>inget förslag: fakturarad tvetydig ({inv.name})</i>"
                 stl._add_account_move_line(receivable)
-            names = ", ".join(i.name for i in invoices)
-            balanced = bool(stl.reconcile_data_info.get("can_reconcile"))
-            if auto and complete and balanced:
-                stl.reconcile_bank_line()
-                logger.info("Bankgirot: %s avstämd mot %s", stl.payment_ref, names)
-                return f" · <b>avstämd mot {names}</b>"
+                allocations.append((detail, receivable))
+            names = ", ".join(detail["inv"].name for detail in matched)
+            proposal = stl.reconcile_data_info
+            balanced = bool(proposal.get("can_reconcile"))
             why = "" if balanced else ", summan avviker" if complete else ", alla rader matchade inte"
+            if auto and complete and balanced:
+                issue = self._auto_reconcile_issue(stl, allocations, proposal)
+                if not issue:
+                    try:
+                        with self.env.cr.savepoint():
+                            stl.reconcile_bank_line()
+                    except Exception:
+                        logger.exception("Bankgirot: automatisk avstämning misslyckades för %s", stl.payment_ref)
+                        issue = _("automatisk avstämning misslyckades")
+                    else:
+                        logger.info("Bankgirot: %s avstämd mot %s", stl.payment_ref, names)
+                        return f" · <b>avstämd mot {names}</b>"
+                why = f", {issue}"
             return f" · <i>föreslagen i avstämningsvyn: {names}{why}</i>"
         except Exception:
             logger.exception("Bankgirot: avstämningsförslag misslyckades för %s", stl.payment_ref)
