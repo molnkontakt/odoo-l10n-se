@@ -60,9 +60,13 @@ view only requires confirming (or fixing the unmatched rows). Always starts
 from a clean line (`clean_reconcile()`), so a half-edited view does not
 interfere.
 
-Journal option *Reconcile Bankgirot automatically on import*: when every detail
-row matched its own open invoice and the residual amounts add up to the bank
-line, the proposal is confirmed immediately.
+Journal option *Reconcile Bankgirot automatically on import*: the proposal is
+confirmed only when each positive detail amount matches one open invoice's full
+residual, the details add up to the bank line, and the proposal allocates those
+same amounts to the matched receivable lines without a suspense entry. Amounts
+are compared using the currency's rounding. Partial payments, foreign-currency
+allocations and unverified proposals remain in the reconciliation view for
+review. If confirmation fails, the proposal is kept for review.
 
 ## Notes
 
